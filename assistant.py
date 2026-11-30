@@ -61,7 +61,7 @@ GROQ_DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
 GROQ_DEFAULT_MODEL = "openai/gpt-oss-120b"
 OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_DEFAULT_MODEL = "openai/gpt-4o-mini"
-GEMINI_DEFAULT_MODEL = "gemini-2.5-flash"
+GEMINI_DEFAULT_MODEL = "gemini-3.8-flash"
 GEMINI_GROUNDING = _env(("GEMINI_GROUNDING",), "1") != "0"
 IP_LOCATION_URL = _env(
     ("ALAN_IP_LOCATION_URL", "MDL_IP_LOCATION_URL"),

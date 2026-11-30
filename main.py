@@ -1,5 +1,7 @@
 import base64
+import logging
 import os
+import traceback
 from pathlib import Path
 from typing import Optional
 
@@ -8,6 +10,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 import assistant
+
+logging.basicConfig(
+    level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger("alan.ai")
 
 ROOT = Path(__file__).resolve().parent
 HOST = os.environ.get("ALAN_HOST", "0.0.0.0")
@@ -18,6 +26,21 @@ app = FastAPI(
     description="واجهة خلفية لمنصة ALAN.ai مبنية بـ FastAPI وGoogle Gemini.",
     version="1.0.0",
 )
+
+
+@app.on_event("startup")
+def startup():
+    cloud = assistant.cloud_config()
+    key_configured = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    logger.info(
+        "ALAN.ai startup: provider=%s model=%s key_configured=%s grounding=%s",
+        cloud["provider"] if cloud else None,
+        cloud["model"] if cloud else None,
+        key_configured,
+        bool(cloud and cloud.get("grounding")),
+    )
+    if not key_configured:
+        logger.warning("GEMINI_API_KEY is not set; /api/chat will return a clear error")
 
 
 class ChatRequest(BaseModel):
@@ -101,18 +124,17 @@ def health():
 @app.get("/api/config")
 def config():
     models, provider, error = available_models()
+    cloud = assistant.cloud_config()
     return {
         "site_name": "ALAN.ai",
         "mode": "cloud",
         "models": models,
         "provider": provider,
         "model_error": error,
-        "default_model": assistant.cloud_model_name(),
+        "default_model": cloud["model"] if cloud else None,
         "modes": list(assistant.PRESETS),
         "default_mode": assistant.DEFAULT_MODE,
-        "grounding_enabled": bool(
-            assistant.cloud_config() and assistant.cloud_config().get("grounding")
-        ),
+        "grounding_enabled": bool(cloud and cloud.get("grounding")),
     }
 
 
@@ -131,75 +153,118 @@ def manual_location(payload: ManualLocationRequest):
     return assistant.parse_manual_location(payload.value)
 
 
-@app.post("/api/chat")
-def chat(payload: ChatRequest, request: Request):
-    message = (payload.message or "").strip()
-    if not message:
-        raise HTTPException(status_code=400, detail="Empty message")
-
-    location = payload.location or assistant.detect_location(
-        assistant.client_ip_from_headers(request.headers)
-    )
-    mode = payload.mode if payload.mode in assistant.PRESETS else assistant.DEFAULT_MODE
-    history = [
-        {"role": item.get("role"), "content": str(item.get("content") or "")}
-        for item in payload.messages
-        if item.get("role") in ("user", "assistant") and item.get("content")
-    ][-20:]
-    messages = (
-        [{"role": "system", "content": assistant.PRESETS[mode]}] + history
-        + [{"role": "user", "content": message}]
-    )
-
-    cloud = assistant.cloud_config()
-    grounding = bool(cloud and cloud.get("grounding"))
-    search_info = {
-        "used": grounding,
-        "provider": "Google Search Grounding" if grounding else None,
-        "error": None,
-    }
-    search_context = ""
-
-    model = payload.model or assistant.cloud_model_name()
-    try:
-        reply = assistant.send_message(
-            messages,
-            model=model,
-            search_context=search_context,
-            location=location,
-        )
-    except Exception as error:
-        return JSONResponse(
-            status_code=502,
-            content={
-                "reply": f"تعذّر الحصول على الرد: {type(error).__name__}: {error}",
-                "search": search_info,
-                "image": None,
-                "location": location,
-            },
-        )
-
-    image = None
-    if assistant.wants_image(message):
-        prompt = assistant.build_image_prompt(message, location)
-        try:
-            generated = assistant.generate_image(prompt, location)
-            encoded = base64.b64encode(generated["image"]).decode("ascii")
-            image = {
-                "data_url": f"data:{generated['mime']};base64,{encoded}",
-                "mime": generated["mime"],
-                "prompt": generated["prompt"],
-                "source": generated["source"],
-            }
-        except Exception as error:
-            image = {"error": str(error)}
-
-    return {
-        "reply": reply,
-        "search": search_info,
-        "image": image,
+def _chat_error(status_code, detail, error_type=None, search_info=None, location=None):
+    logger.error("chat error %s: %s", status_code, detail)
+    content = {
+        "detail": detail,
+        "reply": f"تعذّر الحصول على الرد: {detail}",
+        "search": search_info
+        or {"used": False, "provider": None, "error": detail},
+        "image": None,
         "location": location,
     }
+    if error_type:
+        content["error_type"] = error_type
+    return JSONResponse(status_code=status_code, content=content)
+
+
+@app.post("/api/chat")
+def chat(payload: ChatRequest, request: Request):
+    search_info = {"used": False, "provider": None, "error": None}
+    location = None
+    try:
+        message = (payload.message or "").strip()
+        if not message:
+            raise HTTPException(status_code=400, detail="Empty message")
+
+        cloud = assistant.cloud_config()
+        if not cloud:
+            return _chat_error(
+                500,
+                "GEMINI_API_KEY is not configured on the server. Set it in the deployment environment.",
+                "ConfigurationError",
+                search_info,
+                location,
+            )
+
+        grounding = bool(cloud.get("grounding"))
+        search_info = {
+            "used": grounding,
+            "provider": "Google Search Grounding" if grounding else None,
+            "error": None,
+        }
+        try:
+            location = payload.location or assistant.detect_location(
+                assistant.client_ip_from_headers(request.headers)
+            )
+        except Exception:
+            logger.warning("Location detection failed; continuing without location")
+            logger.debug(traceback.format_exc())
+            location = None
+
+        mode = payload.mode if payload.mode in assistant.PRESETS else assistant.DEFAULT_MODE
+        history = [
+            {"role": item.get("role"), "content": str(item.get("content") or "")}
+            for item in payload.messages
+            if item.get("role") in ("user", "assistant") and item.get("content")
+        ][-20:]
+        messages = (
+            [{"role": "system", "content": assistant.PRESETS[mode]}] + history
+            + [{"role": "user", "content": message}]
+        )
+
+        logger.info(
+            "chat request: provider=%s model=%s grounding=%s",
+            cloud["provider"],
+            payload.model or cloud["model"],
+            grounding,
+        )
+        try:
+            reply = assistant.send_message(
+                messages,
+                model=payload.model or cloud["model"],
+                search_context="",
+                location=location,
+            )
+        except Exception as error:
+            logger.exception("Gemini request failed in /api/chat")
+            traceback.print_exc()
+            detail = f"{type(error).__name__}: {error}"
+            search_info["error"] = detail
+            return _chat_error(
+                500, detail, type(error).__name__, search_info, location
+            )
+
+        image = None
+        if assistant.wants_image(message):
+            prompt = assistant.build_image_prompt(message, location)
+            try:
+                generated = assistant.generate_image(prompt, location)
+                encoded = base64.b64encode(generated["image"]).decode("ascii")
+                image = {
+                    "data_url": f"data:{generated['mime']};base64,{encoded}",
+                    "mime": generated["mime"],
+                    "prompt": generated["prompt"],
+                    "source": generated["source"],
+                }
+            except Exception as error:
+                logger.warning("Image generation failed: %s", error)
+                image = {"error": str(error)}
+
+        return {
+            "reply": reply,
+            "search": search_info,
+            "image": image,
+            "location": location,
+        }
+    except HTTPException:
+        raise
+    except Exception as error:
+        logger.exception("Unhandled error in /api/chat")
+        traceback.print_exc()
+        detail = f"{type(error).__name__}: {error}"
+        search_info["error"] = detail
+        return _chat_error(500, detail, type(error).__name__, search_info, location)
 
 
 if __name__ == "__main__":

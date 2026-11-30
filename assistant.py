@@ -2,6 +2,7 @@ import base64
 import html
 import ipaddress
 import json
+import logging
 import os
 import re
 import time
@@ -16,6 +17,8 @@ try:
     from zoneinfo import ZoneInfo
 except ImportError:
     ZoneInfo = None
+
+logger = logging.getLogger("alan.ai")
 
 DDGS = None
 
@@ -1388,6 +1391,7 @@ def send_message(
 ):
     cloud = cloud_config()
     if not cloud:
+        logger.error("send_message called without a configured cloud provider")
         raise RuntimeError(
             "لا يوجد مزوّد سحابي مُعدّ؛ اضبط GEMINI_API_KEY في متغيرات البيئة."
         )
@@ -1412,14 +1416,30 @@ def _send_gemini_message(
         raise RuntimeError(
             "مكتبة google-genai غير مثبتة؛ نفّذ: python -m pip install -r requirements.txt"
         )
+    requested_model = model or config["model"]
     guarded = with_language_guard(messages, search_context, location)
+
+    conversation = []
+    for item in guarded[1:]:
+        content = str(item.get("content") or "").strip()
+        if not content:
+            continue
+        role = "model" if item.get("role") == "assistant" else "user"
+        if conversation and conversation[-1]["role"] == role:
+            conversation[-1]["content"] += "\n\n" + content
+        else:
+            conversation.append({"role": role, "content": content})
+    if conversation and conversation[0]["role"] == "model":
+        conversation.pop(0)
+    if not conversation:
+        raise RuntimeError("لا توجد رسائل مستخدم صالحة لإرسالها إلى Gemini.")
+
     contents = [
         genai_types.Content(
-            role="model" if item.get("role") == "assistant" else "user",
-            parts=[genai_types.Part(text=str(item.get("content") or ""))],
+            role=item["role"],
+            parts=[genai_types.Part(text=item["content"])],
         )
-        for item in guarded[1:]
-        if item.get("content")
+        for item in conversation
     ]
     tools = (
         [genai_types.Tool(google_search=genai_types.GoogleSearch())]
@@ -1431,16 +1451,27 @@ def _send_gemini_message(
         temperature=temperature,
         tools=tools,
     )
+    logger.info(
+        "Gemini request: model=%s grounding=%s turns=%d",
+        requested_model,
+        bool(config.get("grounding")),
+        len(contents),
+    )
     try:
         client = GenaiClient(api_key=config["api_key"])
         response = client.models.generate_content(
-            model=model or config["model"],
+            model=requested_model,
             contents=contents,
             config=generation_config,
         )
-        return response.text or ""
+        text = response.text or ""
     except Exception as error:
+        logger.exception("Gemini generate_content failed")
         raise RuntimeError(f"Gemini API: {type(error).__name__}: {error}") from error
+    if not text.strip():
+        logger.warning("Gemini returned an empty response for model %s", requested_model)
+        raise RuntimeError("Gemini أعاد رداً فارغاً؛ أعد المحاولة أو غيّر الصياغة.")
+    return text
 
 
 def _cloud_endpoint(config, operation):

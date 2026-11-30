@@ -153,18 +153,25 @@ def manual_location(payload: ManualLocationRequest):
     return assistant.parse_manual_location(payload.value)
 
 
-def _chat_error(status_code, detail, error_type=None, search_info=None, location=None):
-    logger.error("chat error %s: %s", status_code, detail)
+def _friendly_chat_message(error):
+    if isinstance(error, assistant.ChatProviderError):
+        return error.user_message
+    return assistant.ChatProviderError.user_message
+
+
+def _chat_error(status_code, error, search_info=None, location=None):
+    message = _friendly_chat_message(error)
+    logger.error(
+        "chat error %s (%s): %s", status_code, type(error).__name__, error
+    )
     content = {
-        "detail": detail,
-        "reply": f"تعذّر الحصول على الرد: {detail}",
+        "detail": message,
+        "reply": message,
         "search": search_info
-        or {"used": False, "provider": None, "error": detail},
+        or {"used": False, "provider": None, "error": message},
         "image": None,
         "location": location,
     }
-    if error_type:
-        content["error_type"] = error_type
     return JSONResponse(status_code=status_code, content=content)
 
 
@@ -180,11 +187,7 @@ def chat(payload: ChatRequest, request: Request):
         cloud = assistant.cloud_config()
         if not cloud:
             return _chat_error(
-                500,
-                "GEMINI_API_KEY is not configured on the server. Set it in the deployment environment.",
-                "ConfigurationError",
-                search_info,
-                location,
+                500, assistant.ConfigurationError(), search_info, location
             )
 
         grounding = bool(cloud.get("grounding"))
@@ -229,11 +232,11 @@ def chat(payload: ChatRequest, request: Request):
         except Exception as error:
             logger.exception("Gemini request failed in /api/chat")
             traceback.print_exc()
-            detail = f"{type(error).__name__}: {error}"
-            search_info["error"] = detail
-            return _chat_error(
-                500, detail, type(error).__name__, search_info, location
+            status_code = (
+                429 if isinstance(error, assistant.QuotaExhaustedError) else 500
             )
+            search_info["error"] = _friendly_chat_message(error)
+            return _chat_error(status_code, error, search_info, location)
 
         image = None
         if assistant.wants_image(message):
@@ -249,7 +252,9 @@ def chat(payload: ChatRequest, request: Request):
                 }
             except Exception as error:
                 logger.warning("Image generation failed: %s", error)
-                image = {"error": str(error)}
+                image = {
+                    "error": "تعذّر توليد الصورة حالياً. يُرجى المحاولة لاحقاً."
+                }
 
         return {
             "reply": reply,
@@ -262,9 +267,8 @@ def chat(payload: ChatRequest, request: Request):
     except Exception as error:
         logger.exception("Unhandled error in /api/chat")
         traceback.print_exc()
-        detail = f"{type(error).__name__}: {error}"
-        search_info["error"] = detail
-        return _chat_error(500, detail, type(error).__name__, search_info, location)
+        search_info["error"] = _friendly_chat_message(error)
+        return _chat_error(500, error, search_info, location)
 
 
 if __name__ == "__main__":

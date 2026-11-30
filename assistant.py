@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -19,6 +20,22 @@ except ImportError:
     ZoneInfo = None
 
 logger = logging.getLogger("alan.ai")
+
+
+class ChatProviderError(RuntimeError):
+    user_message = "تعذّر الحصول على الرد حالياً. يُرجى المحاولة مرة أخرى بعد قليل."
+
+
+class ConfigurationError(ChatProviderError):
+    user_message = "لم يتم إعداد مزوّد الذكاء الاصطناعي على الخادم. يُرجى مراجعة إعدادات المفتاح."
+
+
+class QuotaExhaustedError(ChatProviderError):
+    user_message = (
+        "تم تجاوز الحد المتاح لطلبات الذكاء الاصطناعي حالياً. "
+        "يُرجى المحاولة لاحقاً أو إضافة مفتاح احتياطي."
+    )
+
 
 DDGS = None
 
@@ -52,6 +69,67 @@ def _env(names, default=""):
         if value is not None and str(value).strip():
             return str(value).strip()
     return default
+
+
+def gemini_keys():
+    keys = []
+    for part in _env(("GEMINI_API_KEYS",), "").split(","):
+        key = part.strip()
+        if key and key not in keys:
+            keys.append(key)
+    single = _env(("GEMINI_API_KEY",), "")
+    if single and single not in keys:
+        keys.append(single)
+    return keys
+
+
+_gemini_key_state = {"keys": (), "index": 0}
+_gemini_key_lock = threading.Lock()
+
+
+def _sync_gemini_keys():
+    keys = tuple(gemini_keys())
+    with _gemini_key_lock:
+        if _gemini_key_state["keys"] != keys:
+            _gemini_key_state["keys"] = keys
+            _gemini_key_state["index"] = 0
+        return _gemini_key_state["keys"]
+
+
+def _current_gemini_key():
+    keys = _sync_gemini_keys()
+    if not keys:
+        return None
+    with _gemini_key_lock:
+        return keys[_gemini_key_state["index"] % len(keys)]
+
+
+def _rotate_gemini_key():
+    with _gemini_key_lock:
+        _gemini_key_state["index"] = (
+            _gemini_key_state["index"] + 1
+        ) % max(1, len(_gemini_key_state["keys"]))
+
+
+def _is_rate_limit_error(error):
+    status = (
+        getattr(error, "status_code", None)
+        or getattr(error, "code", None)
+        or getattr(error, "status", None)
+    )
+    if status == 429 or str(status) == "429":
+        return True
+    text = f"{type(error).__name__} {error}".casefold()
+    return any(
+        marker in text
+        for marker in (
+            "429",
+            "resource_exhausted",
+            "rate limit",
+            "too many requests",
+            "quota",
+        )
+    )
 
 
 DEFAULT_TEMPERATURE = 0.2
@@ -1301,46 +1379,77 @@ def _config_value(env_names, secret_paths=None):
     return None
 
 
+def _gemini_config():
+    keys = gemini_keys()
+    if not keys:
+        return None
+    return {
+        "provider": "Gemini",
+        "api_key": keys[0],
+        "model": os.environ.get("GEMINI_MODEL", "").strip()
+        or GEMINI_DEFAULT_MODEL,
+        "grounding": GEMINI_GROUNDING,
+    }
+
+
+def _openai_compatible_config():
+    key = _config_value(("OPENAI_API_KEY",))
+    if not key:
+        return None
+    return {
+        "provider": "OpenAI-compatible",
+        "api_key": key,
+        "base_url": _config_value(("OPENAI_BASE_URL",))
+        or OPENAI_DEFAULT_BASE_URL,
+        "model": _config_value(("OPENAI_MODEL",)) or OPENAI_DEFAULT_MODEL,
+    }
+
+
+def _groq_config():
+    key = _config_value(("GROQ_API_KEY",))
+    if not key:
+        return None
+    return {
+        "provider": "Groq",
+        "api_key": key,
+        "base_url": normalize_groq_base_url(_config_value(("GROQ_BASE_URL",))),
+        "model": _config_value(("GROQ_MODEL",)) or GROQ_DEFAULT_MODEL,
+    }
+
+
+def _openrouter_config():
+    key = _config_value(("OPENROUTER_API_KEY",))
+    if not key:
+        return None
+    return {
+        "provider": "OpenRouter",
+        "api_key": key,
+        "base_url": _config_value(("OPENROUTER_BASE_URL",))
+        or OPENROUTER_DEFAULT_BASE_URL,
+        "model": _config_value(("OPENROUTER_MODEL",))
+        or OPENROUTER_DEFAULT_MODEL,
+    }
+
+
 def cloud_config():
-    gemini_key = _config_value(("GEMINI_API_KEY",))
-    if gemini_key:
-        return {
-            "provider": "Gemini",
-            "api_key": gemini_key,
-            "model": os.environ.get("GEMINI_MODEL", "").strip()
-            or GEMINI_DEFAULT_MODEL,
-            "grounding": GEMINI_GROUNDING,
-        }
-    openai_key = _config_value(("OPENAI_API_KEY",))
-    if openai_key:
-        return {
-            "provider": "OpenAI-compatible",
-            "api_key": openai_key,
-            "base_url": _config_value(("OPENAI_BASE_URL",))
-            or OPENAI_DEFAULT_BASE_URL,
-            "model": _config_value(("OPENAI_MODEL",)) or OPENAI_DEFAULT_MODEL,
-        }
-    groq_key = _config_value(("GROQ_API_KEY",))
-    if groq_key:
-        return {
-            "provider": "Groq",
-            "api_key": groq_key,
-            "base_url": normalize_groq_base_url(
-                _config_value(("GROQ_BASE_URL",))
-            ),
-            "model": _config_value(("GROQ_MODEL",)) or GROQ_DEFAULT_MODEL,
-        }
-    openrouter_key = _config_value(("OPENROUTER_API_KEY",))
-    if openrouter_key:
-        return {
-            "provider": "OpenRouter",
-            "api_key": openrouter_key,
-            "base_url": _config_value(("OPENROUTER_BASE_URL",))
-            or OPENROUTER_DEFAULT_BASE_URL,
-            "model": _config_value(("OPENROUTER_MODEL",))
-            or OPENROUTER_DEFAULT_MODEL,
-        }
-    return None
+    return (
+        _gemini_config()
+        or _openai_compatible_config()
+        or _groq_config()
+        or _openrouter_config()
+    )
+
+
+def fallback_configs():
+    return [
+        config
+        for config in (
+            _openai_compatible_config(),
+            _groq_config(),
+            _openrouter_config(),
+        )
+        if config
+    ]
 
 
 def is_cloud_configured():
@@ -1392,16 +1501,79 @@ def send_message(
     cloud = cloud_config()
     if not cloud:
         logger.error("send_message called without a configured cloud provider")
-        raise RuntimeError(
-            "لا يوجد مزوّد سحابي مُعدّ؛ اضبط GEMINI_API_KEY في متغيرات البيئة."
-        )
-    if cloud["provider"] == "Gemini":
-        return _send_gemini_message(
+        raise ConfigurationError()
+    if cloud["provider"] != "Gemini":
+        return _send_cloud_message(
             cloud, messages, model, temperature, search_context, location
         )
-    return _send_cloud_message(
-        cloud, messages, model, temperature, search_context, location
-    )
+
+    try:
+        return _send_gemini_with_failover(
+            cloud, messages, model, temperature, search_context, location
+        )
+    except QuotaExhaustedError as quota_error:
+        fallbacks = fallback_configs()
+        if not fallbacks:
+            raise
+        last_error = quota_error
+        fallback_saw_quota = False
+        for fallback in fallbacks:
+            try:
+                logger.warning(
+                    "Gemini quota exhausted; falling back to %s", fallback["provider"]
+                )
+                return _send_cloud_message(
+                    fallback, messages, None, temperature, search_context, location
+                )
+            except Exception as error:
+                last_error = error
+                fallback_saw_quota = fallback_saw_quota or _is_rate_limit_error(error)
+                logger.warning(
+                    "Fallback provider %s failed: %s",
+                    fallback["provider"],
+                    type(error).__name__,
+                )
+        if fallback_saw_quota:
+            raise QuotaExhaustedError() from last_error
+        raise ChatProviderError() from last_error
+
+
+def _send_gemini_with_failover(
+    config,
+    messages,
+    model=None,
+    temperature=DEFAULT_TEMPERATURE,
+    search_context="",
+    location=None,
+):
+    keys = gemini_keys()
+    if not keys:
+        raise ConfigurationError()
+    last_error = None
+    saw_quota = False
+    for _ in range(len(keys)):
+        key = _current_gemini_key()
+        try:
+            return _send_gemini_message(
+                config,
+                messages,
+                model,
+                temperature,
+                search_context,
+                location,
+                api_key=key,
+            )
+        except Exception as error:
+            last_error = error
+            if _is_rate_limit_error(error):
+                saw_quota = True
+                logger.warning("Gemini key hit a rate limit; rotating to the next key")
+                _rotate_gemini_key()
+                continue
+            raise ChatProviderError() from error
+    if saw_quota:
+        raise QuotaExhaustedError() from last_error
+    raise ChatProviderError() from last_error
 
 
 def _send_gemini_message(
@@ -1411,6 +1583,7 @@ def _send_gemini_message(
     temperature=DEFAULT_TEMPERATURE,
     search_context="",
     location=None,
+    api_key=None,
 ):
     if GenaiClient is None or genai_types is None:
         raise RuntimeError(
@@ -1458,7 +1631,7 @@ def _send_gemini_message(
         len(contents),
     )
     try:
-        client = GenaiClient(api_key=config["api_key"])
+        client = GenaiClient(api_key=api_key or config["api_key"])
         response = client.models.generate_content(
             model=requested_model,
             contents=contents,

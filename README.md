@@ -7,7 +7,8 @@
 ## المزوّد والبحث المباشر
 
 - المزوّد الأساسي: Google Gemini عبر مكتبة `google-genai` والموديل `gemini-3.8-flash`.
-- المفتاح يُقرأ حصراً من متغير البيئة `GEMINI_API_KEY`.
+- المفاتيح تُقرأ من `GEMINI_API_KEYS` (مفصولة بفواصل) مع الرجوع إلى `GEMINI_API_KEY`؛ وعند ظهور خطأ 429 يُنتقل إلى المفتاح التالي تلقائياً.
+- إذا استنفدت كل مفاتيح Gemini الحصة، يتم التحويل تلقائياً إلى مزوّد OpenAI-compatible أو Groq أو OpenRouter عند إعداد مفتاحه.
 - أداة Google Search Grounding مفعّلة افتراضياً (`GEMINI_GROUNDING=1`)، فيبحث Gemini في الإنترنت تلقائياً ويجيب بأحدث المعلومات مع مصادرها.
 - يمكن إيقاف البحث المباشر بضبط `GEMINI_GROUNDING=0`.
 - مزوّدون سحابيون بدلاء متاحون اختيارياً: OpenAI-compatible و Groq و OpenRouter (بدون أي مكوّن محلي).
@@ -48,7 +49,7 @@ services:
 
 مطلوب للنشر: `GEMINI_API_KEY` (سري، يُضبط في لوحة الاستضافة).
 
-اختيارية: `GEMINI_MODEL` (الافتراضي `gemini-3.8-flash`) و `GEMINI_GROUNDING` و `PORT` و `ALAN_HOST` و `ALAN_PORT` و `OPENAI_API_KEY` و `OPENAI_BASE_URL` و `OPENAI_MODEL` و `OPENAI_IMAGE_MODEL` و `GROQ_API_KEY` و `GROQ_BASE_URL` و `GROQ_MODEL` و `OPENROUTER_API_KEY` و `OPENROUTER_BASE_URL` و `OPENROUTER_MODEL` و `ALAN_LOCATION*` و `ALAN_IP_*` و `ALAN_REVERSE_*` و `ALAN_IMAGE_*` و `ALAN_TRANSLATE_*`.
+اختيارية: `GEMINI_API_KEYS` و `GEMINI_MODEL` (الافتراضي `gemini-3.8-flash`) و `GEMINI_GROUNDING` و `PORT` و `ALAN_HOST` و `ALAN_PORT` و `OPENAI_API_KEY` و `OPENAI_BASE_URL` و `OPENAI_MODEL` و `OPENAI_IMAGE_MODEL` و `GROQ_API_KEY` و `GROQ_BASE_URL` و `GROQ_MODEL` و `OPENROUTER_API_KEY` و `OPENROUTER_BASE_URL` و `OPENROUTER_MODEL` و `ALAN_LOCATION*` و `ALAN_IP_*` و `ALAN_REVERSE_*` و `ALAN_IMAGE_*` و `ALAN_TRANSLATE_*`.
 
 لا توجد مفاتيح سرية مكتوبة داخل الكود؛ القائمة الكاملة في `.env.example`.
 

@@ -153,14 +153,31 @@
             <button type="button" class="btn btn-ghost" id="browser-location">موقع المتصفح</button>
           </div>
           <p class="location-label" id="location-label">الموقع غير مؤكد حالياً</p>
+          <label class="switch-field" id="speak-field">
+            <span>قراءة الردود بصوت عالٍ</span>
+            <input type="checkbox" id="speak-toggle">
+            <span class="switch" aria-hidden="true"></span>
+          </label>
         </aside>
 
         <div class="chat-messages" id="chat-messages" aria-live="polite">
           <p class="chat-empty">اكتب رسالتك لتبدأ المحادثة مع ALAN.ai.</p>
         </div>
+        <p class="speech-note" id="speech-note" role="status" hidden></p>
 
         <form class="chat-form" id="chat-form">
           <textarea id="chat-input" rows="1" placeholder="اكتب رسالتك..." aria-label="رسالتك" autocomplete="off" required></textarea>
+          <button type="button" class="mic-button" id="mic-button" aria-label="إملاء صوتي" aria-pressed="false" title="إملاء صوتي">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Z"></path>
+              <path d="M19 11a7 7 0 0 1-14 0M12 18v3M8 21h8"></path>
+            </svg>
+          </button>
+          <button type="button" class="stop-button" id="stop-speaking" aria-label="إيقاف القراءة" title="إيقاف القراءة" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="6" y="6" width="12" height="12" rx="2"></rect>
+            </svg>
+          </button>
           <button type="submit" class="send-button" id="send-button" aria-label="إرسال" title="إرسال">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M5 12h14M13 6l6 6-6 6"></path>

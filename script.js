@@ -28,9 +28,26 @@ const elements = {
   settingsPanel: document.getElementById("settings-panel"),
   settingsBackdrop: document.getElementById("settings-backdrop"),
   settingsClose: document.getElementById("settings-close"),
+  micButton: document.getElementById("mic-button"),
+  stopSpeaking: document.getElementById("stop-speaking"),
+  speakToggle: document.getElementById("speak-toggle"),
+  speakField: document.getElementById("speak-field"),
+  speechNote: document.getElementById("speech-note"),
 };
 
-const state = { messages: [], location: null, busy: false };
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const state = {
+  messages: [],
+  location: null,
+  busy: false,
+  speechSupported: Boolean(SpeechRecognition),
+  listening: false,
+  speaking: false,
+  speechTranscript: "",
+  speechHandled: false,
+  recognition: null,
+};
+let speechNoteTimer = null;
 let baseStatus = "ALAN.ai · جارٍ التحميل...";
 
 const SUGGESTIONS = [
@@ -315,6 +332,7 @@ function resizeInput() {
 function setBusy(busy) {
   state.busy = busy;
   elements.sendButton.disabled = busy;
+  elements.micButton.disabled = busy;
   elements.sendButton.setAttribute("aria-label", busy ? "جارٍ الرد..." : "إرسال");
   elements.sendButton.setAttribute("aria-busy", String(busy));
   renderMessages();
@@ -325,6 +343,146 @@ function setSettingsOpen(open) {
   elements.settingsBackdrop.hidden = !open;
   elements.settingsToggle.setAttribute("aria-expanded", String(open));
   if (open) elements.modelSelect.focus();
+}
+
+const SPEECH_ERRORS = {
+  "not-allowed": "تم رفض إذن الميكروفون. اسمح بالوصول إلى الميكروفون من إعدادات المتصفح ثم حاول مجدداً.",
+  "service-not-allowed": "تم رفض إذن الميكروفون. اسمح بالوصول إلى الميكروفون من إعدادات المتصفح ثم حاول مجدداً.",
+  "no-speech": "لم يُسمع أي كلام. حاول التحدث مرة أخرى.",
+  "audio-capture": "تعذّر الوصول إلى الميكروفون. تأكد من توصيله ومن السماح له بالعمل.",
+  network: "تعذّر الاتصال بخدمة التعرف على الصوت. تحقق من اتصال الإنترنت.",
+  "language-not-supported": "اللغة العربية غير مدعومة للتعرف الصوتي في هذا المتصفح.",
+};
+
+function showSpeechNote(message, sticky = false) {
+  elements.speechNote.textContent = message;
+  elements.speechNote.hidden = false;
+  window.clearTimeout(speechNoteTimer);
+  if (!sticky) {
+    speechNoteTimer = window.setTimeout(() => {
+      elements.speechNote.hidden = true;
+    }, 7000);
+  }
+}
+
+function updateMicButton() {
+  elements.micButton.hidden = !state.speechSupported || state.speaking;
+  elements.micButton.classList.toggle("is-listening", state.listening);
+  elements.micButton.setAttribute("aria-pressed", String(state.listening));
+  elements.micButton.setAttribute(
+    "aria-label",
+    state.listening ? "إيقاف الاستماع" : "إملاء صوتي"
+  );
+}
+
+function setSpeaking(speaking) {
+  state.speaking = speaking;
+  elements.stopSpeaking.hidden = !speaking;
+  updateMicButton();
+}
+
+function stopSpeaking() {
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  setSpeaking(false);
+}
+
+function stripMarkdown(text) {
+  return String(text || "")
+    .replace(/\n+\*\*المصادر:\*\*[\s\S]*$/u, "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, "")
+    .replace(/[*_>#]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function arabicVoice() {
+  const voices = ("speechSynthesis" in window)
+    ? window.speechSynthesis.getVoices() || []
+    : [];
+  return (
+    voices.find((voice) => /^ar\b/i.test(voice.lang)) ||
+    voices.find((voice) => /ar/i.test(voice.lang)) ||
+    null
+  );
+}
+
+function speakReply(text) {
+  if (!("speechSynthesis" in window) || !elements.speakToggle.checked) return;
+  const spoken = stripMarkdown(text);
+  if (!spoken) return;
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(spoken);
+  utterance.lang = "ar";
+  const voice = arabicVoice();
+  if (voice) {
+    utterance.voice = voice;
+    utterance.lang = voice.lang || "ar";
+  }
+  utterance.rate = 1;
+  utterance.onstart = () => setSpeaking(true);
+  utterance.onend = () => setSpeaking(false);
+  utterance.onerror = () => setSpeaking(false);
+  setSpeaking(true);
+  window.speechSynthesis.speak(utterance);
+}
+
+function finishListening() {
+  state.listening = false;
+  elements.status.textContent = baseStatus;
+  updateMicButton();
+  const transcript = state.speechTranscript.trim();
+  state.speechTranscript = "";
+  if (!transcript || state.speechHandled) return;
+  state.speechHandled = true;
+  elements.input.value = transcript;
+  resizeInput();
+  sendMessage(null, transcript);
+}
+
+function startListening() {
+  if (!state.speechSupported || !state.recognition || state.listening || state.busy) return;
+  if ("speechSynthesis" in window && state.speaking) stopSpeaking();
+  state.speechTranscript = "";
+  state.speechHandled = false;
+  elements.speechNote.hidden = true;
+  try {
+    state.recognition.start();
+  } catch (error) {
+    showSpeechNote("تعذّر بدء الاستماع. حاول مرة أخرى.");
+  }
+}
+
+function setupRecognition() {
+  const recognition = new SpeechRecognition();
+  recognition.lang = "ar-SA";
+  recognition.continuous = false;
+  recognition.interimResults = false;
+  recognition.maxAlternatives = 1;
+  recognition.onstart = () => {
+    state.listening = true;
+    updateMicButton();
+    elements.status.textContent = "ALAN.ai · جارٍ الاستماع...";
+  };
+  recognition.onresult = (event) => {
+    for (let index = event.resultIndex; index < event.results.length; index += 1) {
+      const result = event.results[index];
+      if (!result.isFinal) continue;
+      const piece = String((result[0] && result[0].transcript) || "").trim();
+      if (piece) {
+        state.speechTranscript += (state.speechTranscript ? " " : "") + piece;
+      }
+    }
+  };
+  recognition.onerror = (event) => {
+    const message = SPEECH_ERRORS[event.error] || "تعذّر الاستماع. حاول مرة أخرى.";
+    if (message) showSpeechNote(message);
+  };
+  recognition.onend = finishListening;
+  state.recognition = recognition;
 }
 
 async function loadConfig() {
@@ -422,14 +580,14 @@ async function sendMessage(event, overrideText = "") {
     const reply = { role: "assistant", content: result.reply };
     if (result.image && result.image.data_url) reply.image = result.image;
     state.messages.push(reply);
+    speakReply(result.reply);
     if (result.search && result.search.error) {
       baseStatus = `تنبيه البحث: ${result.search.error}`;
     }
   } catch (error) {
-    state.messages.push({
-      role: "assistant",
-      content: `تعذّر الحصول على الرد: ${error.message}`,
-    });
+    const errorText = `تعذّر الحصول على الرد: ${error.message}`;
+    state.messages.push({ role: "assistant", content: errorText });
+    speakReply(errorText);
   } finally {
     setBusy(false);
     elements.status.textContent = baseStatus;
@@ -437,6 +595,7 @@ async function sendMessage(event, overrideText = "") {
 }
 
 function startNewChat() {
+  stopSpeaking();
   state.messages = [];
   elements.input.value = "";
   resizeInput();
@@ -467,6 +626,39 @@ elements.messages.addEventListener("click", (event) => {
   const card = event.target.closest(".suggestion-card");
   if (card) sendMessage(null, card.dataset.prompt);
 });
+elements.micButton.addEventListener("click", () => {
+  if (state.listening) {
+    state.speechHandled = true;
+    state.recognition.stop();
+    return;
+  }
+  startListening();
+});
+elements.stopSpeaking.addEventListener("click", stopSpeaking);
+elements.speakToggle.addEventListener("change", () => {
+  if (!elements.speakToggle.checked) stopSpeaking();
+});
+
+if (state.speechSupported) {
+  setupRecognition();
+} else {
+  elements.micButton.hidden = true;
+  showSpeechNote(
+    "التعرف على الصوت غير مدعوم في هذا المتصفح؛ يُنصح باستخدام Chrome أو Edge.",
+    true
+  );
+}
+if ("speechSynthesis" in window) {
+  window.speechSynthesis.getVoices();
+  if (typeof window.speechSynthesis.addEventListener === "function") {
+    window.speechSynthesis.addEventListener("voiceschanged", () => {
+      window.speechSynthesis.getVoices();
+    });
+  }
+} else {
+  elements.speakField.hidden = true;
+}
+updateMicButton();
 
 loadConfig();
 loadLocation();

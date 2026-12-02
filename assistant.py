@@ -230,6 +230,10 @@ FORMAT_RULE = (
     "أو مسافات بين العلامة وأول كلمة. اجعل كل نقطة جملة كاملة قصيرة، واترك سطراً "
     "واحداً بين المجموعات، وتجنّب تقطيع الكلمات أو كسر الأسطر داخل الكلمة."
 )
+FRESHNESS_RULE = (
+    "لأي معلومة قد تتغير، ثق بنتائج البحث الحي أكثر من ذاكرتك. "
+    "إذا تعارضت النتائج أو كانت ناقصة أو لم تتوفر، قل إنك غير متأكد بدلاً من التخمين."
+)
 
 _PRESET_PROMPTS = {
     "مساعد عام": (
@@ -958,11 +962,16 @@ def location_context(location):
 _FRESH_PATTERN = re.compile(
     "اليوم|حالياً|حاليا|الآن|الساعة|أخبار|اخبار| عملة|عملات|سعر|أسعار|اسعار|"
     "دولار|يورو|جنيه|ريال|درهم|ليرة|دينار|بتكوين|ذهب|بورصة|السوق|انتخابات|"
-    "نتائج|مباراة|طقس|الجو|حرارة|مواقيت|أوقات الصلاة|وقت الصلاة|صلاة|أذان|اذان|"
-    "أحدث|أخر|آخر|جديد|تحديث|"
+    "نتائج|مباراة|نتيجة|طقس|الجو|حرارة|مواقيت|أوقات الصلاة|وقت الصلاة|صلاة|أذان|اذان|"
+    "أحدث|أخر|آخر|جديد|تحديث|التاريخ|تاريخ اليوم|ما التاريخ|أي يوم|"
+    "بطولة|ترتيب|المركز|من هو رئيس|من هي رئيسة|من هو الحالي|من هي الحالية|"
+    r"الرئيس\s+الحالي|رئيس\s+الوزراء|الحاكم\s+الحالي|"
+    r"who\s+is\s+(?:the\s+)?current|"
+    r"who\s+is\s+(?:the\s+)?(?:president|prime\s+minister|leader|ruler|king)|"
+    r"current\s+(?:president|prime\s+minister|leader|ruler|king|owner|ceo)|"
     r"\btoday\b|\bnow\b|\bnews\b|\bprice\b|\bprices\b|\brate\b|\blatest\b|"
     r"\bcurrent\b|\bweather\b|\bforex\b|\bcurrency\b|\bcrypto\b|\bbitcoin\b|"
-    r"\bprayer\b|\bstock\b",
+    r"\bprayer\b|\bstock\b|\bdate\b|\bscore\b|\bscores\b|\bmatch\b",
     re.IGNORECASE,
 )
 _FINANCE_PATTERN = re.compile(
@@ -1479,6 +1488,7 @@ def with_language_guard(messages, search_context="", location=None):
         *editable_prompts,
         LANGUAGE_GUARD,
         INTERNET_RULE,
+        FRESHNESS_RULE,
         FORMAT_RULE,
         current_datetime_context(location),
     ]
@@ -1491,12 +1501,28 @@ def with_language_guard(messages, search_context="", location=None):
     return [{"role": "system", "content": system_content}] + conversation
 
 
+def _grounding_sources(response):
+    sources = []
+    for candidate in getattr(response, "candidates", None) or []:
+        metadata = getattr(candidate, "grounding_metadata", None)
+        for chunk in getattr(metadata, "grounding_chunks", None) or []:
+            web = getattr(chunk, "web", None)
+            uri = getattr(web, "uri", None)
+            if not uri:
+                continue
+            title = getattr(web, "title", None)
+            sources.append({"title": str(title or ""), "url": str(uri)})
+    return sources
+
+
 def send_message(
     messages,
     model=None,
     temperature=DEFAULT_TEMPERATURE,
     search_context="",
     location=None,
+    grounding_required=False,
+    sources=None,
 ):
     cloud = cloud_config()
     if not cloud:
@@ -1509,7 +1535,14 @@ def send_message(
 
     try:
         return _send_gemini_with_failover(
-            cloud, messages, model, temperature, search_context, location
+            cloud,
+            messages,
+            model,
+            temperature,
+            search_context,
+            location,
+            grounding_required=grounding_required,
+            sources=sources,
         )
     except QuotaExhaustedError as quota_error:
         fallbacks = fallback_configs()
@@ -1545,6 +1578,8 @@ def _send_gemini_with_failover(
     temperature=DEFAULT_TEMPERATURE,
     search_context="",
     location=None,
+    grounding_required=False,
+    sources=None,
 ):
     keys = gemini_keys()
     if not keys:
@@ -1562,6 +1597,8 @@ def _send_gemini_with_failover(
                 search_context,
                 location,
                 api_key=key,
+                grounding_required=grounding_required,
+                sources=sources,
             )
         except Exception as error:
             last_error = error
@@ -1584,6 +1621,8 @@ def _send_gemini_message(
     search_context="",
     location=None,
     api_key=None,
+    grounding_required=False,
+    sources=None,
 ):
     if GenaiClient is None or genai_types is None:
         raise RuntimeError(
@@ -1614,9 +1653,10 @@ def _send_gemini_message(
         )
         for item in conversation
     ]
+    use_grounding = bool(config.get("grounding")) or grounding_required
     tools = (
         [genai_types.Tool(google_search=genai_types.GoogleSearch())]
-        if config.get("grounding")
+        if use_grounding
         else []
     )
     generation_config = genai_types.GenerateContentConfig(
@@ -1627,7 +1667,7 @@ def _send_gemini_message(
     logger.info(
         "Gemini request: model=%s grounding=%s turns=%d",
         requested_model,
-        bool(config.get("grounding")),
+        use_grounding,
         len(contents),
     )
     try:
@@ -1637,7 +1677,29 @@ def _send_gemini_message(
             contents=contents,
             config=generation_config,
         )
+        grounding_sources = _grounding_sources(response)
+        if sources is not None:
+            sources.extend(grounding_sources)
         text = response.text or ""
+        if use_grounding and not grounding_sources and search_context.strip():
+            logger.warning(
+                "Gemini grounding returned no sources; retrying with web search results"
+            )
+            try:
+                retry_guarded = with_language_guard(messages, search_context, location)
+                retry_config = genai_types.GenerateContentConfig(
+                    system_instruction=retry_guarded[0]["content"],
+                    temperature=temperature,
+                    tools=[],
+                )
+                response = client.models.generate_content(
+                    model=requested_model,
+                    contents=contents,
+                    config=retry_config,
+                )
+                text = response.text or ""
+            except Exception as error:
+                logger.warning("Grounding fallback request failed: %s", error)
     except Exception as error:
         logger.exception("Gemini generate_content failed")
         raise RuntimeError(f"Gemini API: {type(error).__name__}: {error}") from error

@@ -168,16 +168,62 @@ def _chat_error(status_code, error, search_info=None, location=None):
         "detail": message,
         "reply": message,
         "search": search_info
-        or {"used": False, "provider": None, "error": message},
+        or {"used": False, "provider": None, "error": message, "results": []},
         "image": None,
         "location": location,
     }
     return JSONResponse(status_code=status_code, content=content)
 
 
+def _dedupe_results(items):
+    seen = set()
+    results = []
+    for item in items:
+        key = str(item.get("url") or "").strip() or str(item.get("title") or "").strip()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        results.append(item)
+    return results
+
+
+def _collect_web_results(query, location):
+    results = []
+    errors = []
+    web_results, web_error = assistant.search_web(
+        query, max_results=5, location=location
+    )
+    if web_error:
+        errors.append(web_error)
+    results.extend(web_results)
+    country_code = str((location or {}).get("country_code") or "")
+    rss_results, rss_error = assistant._search_news_rss(query, 5, country_code)
+    if rss_error:
+        errors.append(rss_error)
+    else:
+        results = list(rss_results) + results
+    return _dedupe_results(results)[:5], errors
+
+
+def _sources_block(sources):
+    if not sources:
+        return ""
+    lines = ["", "**المصادر:**"]
+    for source in sources[:5]:
+        title = " ".join(str(source.get("title") or "").split())
+        url = str(source.get("url") or "").strip()
+        label = title or url or "مصدر"
+        label = label.replace("[", "(").replace("]", ")")
+        if url.startswith(("http://", "https://")):
+            lines.append(f"- [{label}]({url.replace(')', '%29')})")
+        else:
+            lines.append(f"- {label}")
+    return "\n".join(lines)
+
+
 @app.post("/api/chat")
 def chat(payload: ChatRequest, request: Request):
-    search_info = {"used": False, "provider": None, "error": None}
+    search_info = {"used": False, "provider": None, "error": None, "results": []}
     location = None
     try:
         message = (payload.message or "").strip()
@@ -191,10 +237,22 @@ def chat(payload: ChatRequest, request: Request):
             )
 
         grounding = bool(cloud.get("grounding"))
+        needs_search = assistant.needs_live_search(message)
+        if needs_search:
+            provider = (
+                "Google Search Grounding"
+                if cloud["provider"] == "Gemini"
+                else "DuckDuckGo / Google News RSS"
+            )
+        elif grounding:
+            provider = "Google Search Grounding"
+        else:
+            provider = None
         search_info = {
-            "used": grounding,
-            "provider": "Google Search Grounding" if grounding else None,
+            "used": bool(provider),
+            "provider": provider,
             "error": None,
+            "results": [],
         }
         try:
             location = payload.location or assistant.detect_location(
@@ -216,18 +274,37 @@ def chat(payload: ChatRequest, request: Request):
             + [{"role": "user", "content": message}]
         )
 
+        web_results = []
+        search_context = ""
+        if needs_search:
+            query = assistant.localize_search_query(message, location)
+            web_results, search_errors = _collect_web_results(query, location)
+            search_context = assistant.format_search_context(web_results)
+            if not web_results and search_errors:
+                search_info["error"] = "; ".join(search_errors)
+            logger.info(
+                "freshness search: query=%s results=%d errors=%d",
+                query,
+                len(web_results),
+                len(search_errors),
+            )
+
         logger.info(
-            "chat request: provider=%s model=%s grounding=%s",
+            "chat request: provider=%s model=%s grounding=%s fresh=%s",
             cloud["provider"],
             payload.model or cloud["model"],
             grounding,
+            needs_search,
         )
+        grounding_sources = []
         try:
             reply = assistant.send_message(
                 messages,
                 model=payload.model or cloud["model"],
-                search_context="",
+                search_context=search_context,
                 location=location,
+                grounding_required=needs_search,
+                sources=grounding_sources,
             )
         except Exception as error:
             logger.exception("Gemini request failed in /api/chat")
@@ -237,6 +314,16 @@ def chat(payload: ChatRequest, request: Request):
             )
             search_info["error"] = _friendly_chat_message(error)
             return _chat_error(status_code, error, search_info, location)
+
+        used_sources = _dedupe_results(
+            grounding_sources
+            + [
+                {"title": item.get("title") or "", "url": item.get("url") or ""}
+                for item in web_results
+            ]
+        )[:5]
+        search_info["results"] = used_sources
+        reply_with_sources = reply + _sources_block(used_sources)
 
         image = None
         if assistant.wants_image(message):
@@ -257,7 +344,7 @@ def chat(payload: ChatRequest, request: Request):
                 }
 
         return {
-            "reply": reply,
+            "reply": reply_with_sources,
             "search": search_info,
             "image": image,
             "location": location,

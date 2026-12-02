@@ -13,7 +13,7 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="favicon.svg">
   <link rel="manifest" href="manifest.webmanifest">
-  <meta name="theme-color" content="#0e1015">
+  <meta name="theme-color" content="#0d0f14">
 
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="ALAN.ai">
@@ -74,20 +74,23 @@
         "applicationCategory": "UtilitiesApplication",
         "operatingSystem": "Web",
         "url": "https://alan.ai/",
-        "description": "منصة ذكاء اصطناعي عربية متكاملة للمحادثة والبحث الحي وتوليد الصور وفهم الموقع الجغرافي.",
+        "description": "منصة الذكاء الاصطناعي العربية المتكاملة للمحادثة والبحث الحي وتوليد الصور وفهم الموقع الجغرافي.",
         "inLanguage": "ar",
         "publisher": { "@id": "https://alan.ai/#organization" }
       }
     ]
   }
   </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="./" aria-label="ALAN.ai — الصفحة الرئيسية">
-        <img class="brand-mark" src="favicon.svg" alt="" width="40" height="40">
+        <img class="brand-mark" src="favicon.svg" alt="" width="38" height="38">
         <span class="brand-name">ALAN<span class="brand-dot">.</span>ai</span>
       </a>
       <nav class="main-nav" aria-label="القائمة الرئيسية">
@@ -101,55 +104,68 @@
 
   <main>
     <section class="hero container">
-      <p class="eyebrow">alan ai · alan. ai · ALAN.ai</p>
       <h1>ALAN.ai — منصة الذكاء الاصطناعي العربية المتكاملة</h1>
-      <p class="hero-lead">
-        تحادث مساعداً ذكياً يتحدث العربية الفصحى بأسلوب طبيعي، وابحث في الويب لحظياً،
-        وولّد الصور من وصفك، ودع المنصة تفهم موقعك لتقدّم إجابات أقرب إليك.
-      </p>
-      <div class="hero-actions">
-        <a class="btn btn-primary" href="#features">اكتشف المميزات</a>
-        <a class="btn btn-ghost" href="#how">كيف يعمل</a>
-      </div>
+      <p class="hero-lead">تحدث بالفصحى، ابحث في الويب لحظياً، وولّد الصور من وصفك.</p>
     </section>
 
-    <section class="section container" id="chat" aria-labelledby="chat-title">
+    <section class="chat-section container" id="chat" aria-labelledby="chat-title">
       <div class="chat-shell">
         <div class="chat-head">
-          <div>
+          <div class="chat-head-text">
             <h2 id="chat-title">تحدث مع ALAN.ai</h2>
             <p class="chat-status" id="chat-status">جارٍ تحميل الإعدادات...</p>
           </div>
-          <button type="button" class="btn btn-ghost" id="new-chat">محادثة جديدة</button>
+          <div class="chat-actions">
+            <button type="button" class="btn btn-ghost" id="new-chat">محادثة جديدة</button>
+            <button type="button" class="icon-button" id="settings-toggle" aria-label="الإعدادات" aria-controls="settings-panel" aria-expanded="false" title="الإعدادات">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.04 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.04H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1.04-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.04 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.2.62.78 1.04 1.56 1.04H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1Z"></path>
+              </svg>
+            </button>
+          </div>
         </div>
 
-        <div class="chat-controls">
-          <label>
-            النموذج
+        <div class="settings-backdrop" id="settings-backdrop" hidden></div>
+        <aside class="settings-panel" id="settings-panel" aria-label="إعدادات المحادثة" hidden>
+          <div class="settings-head">
+            <h3>الإعدادات</h3>
+            <button type="button" class="icon-button" id="settings-close" aria-label="إغلاق الإعدادات" title="إغلاق">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6 6 18"></path>
+              </svg>
+            </button>
+          </div>
+          <label class="field">
+            <span>النموذج</span>
             <select id="model-select"></select>
           </label>
-          <label>
-            وضع العمل
+          <label class="field">
+            <span>وضع العمل</span>
             <select id="mode-select"></select>
           </label>
-          <label>
-            الموقع
+          <label class="field">
+            <span>الموقع</span>
             <input type="text" id="location-input" placeholder="مثال: الدوحة، قطر">
           </label>
           <div class="control-actions">
             <button type="button" class="btn btn-ghost" id="apply-location">اعتماد الموقع</button>
             <button type="button" class="btn btn-ghost" id="browser-location">موقع المتصفح</button>
           </div>
-        </div>
-        <p class="location-label" id="location-label">الموقع غير مؤكد حالياً</p>
+          <p class="location-label" id="location-label">الموقع غير مؤكد حالياً</p>
+        </aside>
 
         <div class="chat-messages" id="chat-messages" aria-live="polite">
           <p class="chat-empty">اكتب رسالتك لتبدأ المحادثة مع ALAN.ai.</p>
         </div>
 
         <form class="chat-form" id="chat-form">
-          <input type="text" id="chat-input" placeholder="اكتب رسالتك..." autocomplete="off" required>
-          <button type="submit" class="btn btn-primary" id="send-button">إرسال</button>
+          <textarea id="chat-input" rows="1" placeholder="اكتب رسالتك..." aria-label="رسالتك" autocomplete="off" required></textarea>
+          <button type="submit" class="send-button" id="send-button" aria-label="إرسال" title="إرسال">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14M13 6l6 6-6 6"></path>
+            </svg>
+          </button>
         </form>
       </div>
     </section>

@@ -33,6 +33,36 @@ const elements = {
   speakToggle: document.getElementById("speak-toggle"),
   speakField: document.getElementById("speak-field"),
   speechNote: document.getElementById("speech-note"),
+  authScreen: document.getElementById("auth-screen"),
+  loginForm: document.getElementById("auth-form-login"),
+  signupForm: document.getElementById("auth-form-signup"),
+  recoverForm: document.getElementById("auth-form-recover"),
+  loginUsername: document.getElementById("login-username"),
+  loginPassword: document.getElementById("login-password"),
+  signupUsername: document.getElementById("signup-username"),
+  signupPassword: document.getElementById("signup-password"),
+  signupTerms: document.getElementById("signup-terms"),
+  recoverUsername: document.getElementById("recover-username"),
+  recoverCode: document.getElementById("recover-code"),
+  recoverPassword: document.getElementById("recover-password"),
+  authError: document.getElementById("auth-error"),
+  showSignup: document.getElementById("show-signup"),
+  showLogin: document.getElementById("show-login"),
+  showRecover: document.getElementById("show-recover"),
+  backToLogin: document.getElementById("back-to-login"),
+  recoveryModal: document.getElementById("recovery-modal"),
+  recoveryCode: document.getElementById("recovery-code"),
+  copyRecovery: document.getElementById("copy-recovery"),
+  recoveryDone: document.getElementById("recovery-done"),
+  conversationsToggle: document.getElementById("conversations-toggle"),
+  sidebar: document.getElementById("sidebar"),
+  sidebarBackdrop: document.getElementById("sidebar-backdrop"),
+  sidebarClose: document.getElementById("sidebar-close"),
+  sidebarNewChat: document.getElementById("sidebar-new-chat"),
+  conversationList: document.getElementById("conversation-list"),
+  accountUsername: document.getElementById("account-username"),
+  logoutButton: document.getElementById("logout-button"),
+  deleteAccountButton: document.getElementById("delete-account-button"),
 };
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -46,6 +76,10 @@ const state = {
   speechTranscript: "",
   speechHandled: false,
   recognition: null,
+  authenticated: false,
+  username: "",
+  conversationId: null,
+  conversations: [],
 };
 let speechNoteTimer = null;
 let baseStatus = "ALAN.ai · جارٍ التحميل...";
@@ -79,11 +113,16 @@ const SUGGESTIONS = [
 
 async function api(path, options = {}) {
   const response = await fetch(path, {
+    credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
     ...options,
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => ({}));
+    if (response.status === 401 && !path.startsWith("/api/auth/")) {
+      state.authenticated = false;
+      showAuth("login", "انتهت الجلسة؛ سجّل الدخول مجدداً.");
+    }
     throw new Error(detail.detail || `HTTP ${response.status}`);
   }
   return response.json();
@@ -345,6 +384,135 @@ function setSettingsOpen(open) {
   if (open) elements.modelSelect.focus();
 }
 
+function showAuth(mode = "login", message = "") {
+  elements.authScreen.hidden = false;
+  elements.authError.hidden = !message;
+  elements.authError.textContent = message;
+  elements.loginForm.hidden = mode !== "login";
+  elements.signupForm.hidden = mode !== "signup";
+  elements.recoverForm.hidden = mode !== "recover";
+  if (mode === "login") elements.loginUsername.focus();
+  if (mode === "signup") elements.signupUsername.focus();
+  if (mode === "recover") elements.recoverUsername.focus();
+}
+
+function hideAuth() {
+  elements.authScreen.hidden = true;
+  elements.authError.hidden = true;
+  elements.authError.textContent = "";
+}
+
+function showRecoveryCode(code) {
+  elements.recoveryCode.textContent = code;
+  elements.recoveryModal.hidden = false;
+}
+
+async function authSubmit(path, body) {
+  elements.authError.hidden = true;
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      elements.authError.textContent = data.detail || "تعذّر إكمال الطلب.";
+      elements.authError.hidden = false;
+      return null;
+    }
+    return data;
+  } catch (error) {
+    elements.authError.textContent = "تعذّر الاتصال بالخادم.";
+    elements.authError.hidden = false;
+    return null;
+  }
+}
+
+async function checkAuth() {
+  try {
+    const data = await api("/api/auth/me");
+    if (data.authenticated) {
+      state.authenticated = true;
+      state.username = data.username || "";
+      elements.accountUsername.textContent = state.username;
+      hideAuth();
+      await Promise.all([loadConfig(), loadLocation(), loadConversations()]);
+      return true;
+    }
+  } catch (error) {}
+  showAuth("login");
+  return false;
+}
+
+function setSidebar(open) {
+  elements.sidebar.hidden = !open;
+  elements.sidebarBackdrop.hidden = !open;
+  elements.conversationsToggle.setAttribute("aria-expanded", String(open));
+}
+
+function renderConversations() {
+  elements.conversationList.replaceChildren();
+  if (!state.conversations.length) {
+    const empty = document.createElement("p");
+    empty.className = "auth-note";
+    empty.textContent = "لا توجد محادثات بعد.";
+    elements.conversationList.appendChild(empty);
+    return;
+  }
+  state.conversations.forEach((item) => {
+    const row = document.createElement("div");
+    row.className = "conversation-item";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "conversation-open";
+    open.textContent = item.title;
+    open.addEventListener("click", () => openConversation(item.id));
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "conversation-delete";
+    remove.setAttribute("aria-label", "حذف المحادثة");
+    remove.textContent = "×";
+    remove.addEventListener("click", async () => {
+      if (!window.confirm("حذف هذه المحادثة؟")) return;
+      try {
+        await api(
+          `/api/conversations/${encodeURIComponent(item.id)}`,
+          { method: "DELETE" }
+        );
+        if (state.conversationId === item.id) startNewChat();
+        await loadConversations();
+      } catch (error) {}
+    });
+    row.append(open, remove);
+    elements.conversationList.appendChild(row);
+  });
+}
+
+async function loadConversations() {
+  try {
+    const data = await api("/api/conversations");
+    state.conversations = data.items || [];
+    renderConversations();
+  } catch (error) {}
+}
+
+async function openConversation(id) {
+  try {
+    const data = await api(
+      `/api/conversations/${encodeURIComponent(id)}/messages`
+    );
+    state.conversationId = id;
+    state.messages = (data.items || []).map((item) => ({
+      role: item.role,
+      content: item.content,
+    }));
+    renderMessages();
+    setSidebar(false);
+  } catch (error) {}
+}
+
 const SPEECH_ERRORS = {
   "not-allowed": "تم رفض إذن الميكروفون. اسمح بالوصول إلى الميكروفون من إعدادات المتصفح ثم حاول مجدداً.",
   "service-not-allowed": "تم رفض إذن الميكروفون. اسمح بالوصول إلى الميكروفون من إعدادات المتصفح ثم حاول مجدداً.",
@@ -558,6 +726,10 @@ async function sendMessage(event, overrideText = "") {
   if (event) event.preventDefault();
   const text = (overrideText || elements.input.value).trim();
   if (!text || state.busy) return;
+  if (!state.authenticated) {
+    showAuth("login");
+    return;
+  }
 
   const history = state.messages.slice();
   state.messages.push({ role: "user", content: text });
@@ -575,8 +747,13 @@ async function sendMessage(event, overrideText = "") {
         model: elements.modelSelect.value || null,
         mode: elements.modeSelect.value || null,
         location: state.location,
+        conversation_id: state.conversationId,
       }),
     });
+    if (result.conversation_id && result.conversation_id !== state.conversationId) {
+      state.conversationId = result.conversation_id;
+      loadConversations();
+    }
     const reply = { role: "assistant", content: result.reply };
     if (result.image && result.image.data_url) reply.image = result.image;
     state.messages.push(reply);
@@ -596,6 +773,7 @@ async function sendMessage(event, overrideText = "") {
 
 function startNewChat() {
   stopSpeaking();
+  state.conversationId = null;
   state.messages = [];
   elements.input.value = "";
   resizeInput();
@@ -639,6 +817,88 @@ elements.speakToggle.addEventListener("change", () => {
   if (!elements.speakToggle.checked) stopSpeaking();
 });
 
+elements.loginForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const data = await authSubmit("/api/auth/login", {
+    username: elements.loginUsername.value,
+    password: elements.loginPassword.value,
+  });
+  if (data && data.ok) await checkAuth();
+});
+
+elements.signupForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const data = await authSubmit("/api/auth/signup", {
+    username: elements.signupUsername.value,
+    password: elements.signupPassword.value,
+    accept_terms: elements.signupTerms.checked,
+  });
+  if (data && data.ok) {
+    await checkAuth();
+    showRecoveryCode(data.recovery_code || "");
+  }
+});
+
+elements.recoverForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const data = await authSubmit("/api/auth/recover", {
+    username: elements.recoverUsername.value,
+    recovery_code: elements.recoverCode.value,
+    new_password: elements.recoverPassword.value,
+  });
+  if (data && data.ok) showRecoveryCode(data.recovery_code || "");
+});
+
+elements.showSignup.addEventListener("click", () => showAuth("signup"));
+elements.showLogin.addEventListener("click", () => showAuth("login"));
+elements.showRecover.addEventListener("click", () => showAuth("recover"));
+elements.backToLogin.addEventListener("click", () => showAuth("login"));
+elements.copyRecovery.addEventListener("click", async () => {
+  const copied = await copyText(elements.recoveryCode.textContent);
+  elements.copyRecovery.textContent = copied ? "تم النسخ" : "تعذّر النسخ";
+});
+elements.recoveryDone.addEventListener("click", () => {
+  elements.recoveryModal.hidden = true;
+  if (!state.authenticated) showAuth("login", "تم تحديث كلمة المرور؛ سجّل الدخول.");
+});
+
+elements.conversationsToggle.addEventListener("click", () =>
+  setSidebar(elements.sidebar.hidden)
+);
+elements.sidebarClose.addEventListener("click", () => setSidebar(false));
+elements.sidebarBackdrop.addEventListener("click", () => setSidebar(false));
+elements.sidebarNewChat.addEventListener("click", () => {
+  startNewChat();
+  setSidebar(false);
+});
+elements.logoutButton.addEventListener("click", async () => {
+  try {
+    await api("/api/auth/logout", { method: "POST" });
+  } catch (error) {}
+  state.authenticated = false;
+  state.username = "";
+  state.conversationId = null;
+  state.messages = [];
+  elements.accountUsername.textContent = "";
+  renderMessages();
+  setSidebar(false);
+  showAuth("login");
+});
+elements.deleteAccountButton.addEventListener("click", async () => {
+  if (!window.confirm("سيتم حذف حسابك وجميع بياناتك نهائياً. هل أنت متأكد؟")) return;
+  try {
+    await api("/api/auth/delete", { method: "DELETE" });
+  } catch (error) {}
+  state.authenticated = false;
+  state.username = "";
+  state.conversationId = null;
+  state.messages = [];
+  elements.accountUsername.textContent = "";
+  renderMessages();
+  setSidebar(false);
+  showAuth("login", "تم حذف الحساب وجميع البيانات.");
+});
+
 if (state.speechSupported) {
   setupRecognition();
 } else {
@@ -660,7 +920,6 @@ if ("speechSynthesis" in window) {
 }
 updateMicButton();
 
-loadConfig();
-loadLocation();
+checkAuth();
 renderMessages();
 resizeInput();

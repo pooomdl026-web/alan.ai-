@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
   <title>ALAN.ai | منصة الذكاء الاصطناعي العربية المتكاملة</title>
   <meta name="description" content="ALAN.ai (وتُكتب أيضاً alan ai و alan. ai) منصة ذكاء اصطناعي عربية متكاملة تجمع المحادثة الذكية بالفصحى والبحث الحي وتوليد الصور وفهم الموقع الجغرافي في تجربة واحدة.">
   <meta name="keywords" content="ALAN.ai, alan. ai, alan ai, Alan AI, ألان.ai, ذكاء اصطناعي, منصة ذكاء اصطناعي عربية, مساعد ذكي عربي, محادثة ذكية عربية, توليد صور بالذكاء الاصطناعي, بحث حي, منصة عربية متكاملة">
@@ -87,18 +88,79 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <div class="auth-screen" id="auth-screen" hidden>
+    <div class="auth-card">
+      <div class="auth-brand">
+        <img src="favicon.svg" alt="" width="44" height="44">
+        <span>ALAN<span class="brand-dot">.</span>ai</span>
+      </div>
+      <h1>مرحباً بك في ALAN.ai</h1>
+      <p class="auth-lead">سجّل الدخول أو أنشئ حساباً باسم مستخدم وكلمة مرور فقط.</p>
+
+      <form class="auth-form" id="auth-form-login">
+        <label class="field"><span>اسم المستخدم</span><input type="text" id="login-username" autocomplete="username" required></label>
+        <label class="field"><span>كلمة المرور</span><input type="password" id="login-password" autocomplete="current-password" required></label>
+        <button type="submit" class="btn btn-primary auth-submit">تسجيل الدخول</button>
+        <div class="auth-links">
+          <button type="button" class="link-button" id="show-signup">إنشاء حساب</button>
+          <button type="button" class="link-button" id="show-recover">نسيت كلمة المرور؟</button>
+        </div>
+      </form>
+
+      <form class="auth-form" id="auth-form-signup" hidden>
+        <label class="field"><span>اسم المستخدم</span><input type="text" id="signup-username" autocomplete="username" minlength="3" maxlength="20" required></label>
+        <label class="field"><span>كلمة المرور</span><input type="password" id="signup-password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+        <label class="check-field">
+          <input type="checkbox" id="signup-terms" required>
+          <span>أوافق على <a href="/terms" target="_blank" rel="noopener">الشروط</a> و<a href="/privacy" target="_blank" rel="noopener">سياسة الخصوصية</a>.</span>
+        </label>
+        <button type="submit" class="btn btn-primary auth-submit">إنشاء الحساب</button>
+        <div class="auth-links"><button type="button" class="link-button" id="show-login">لدي حساب بالفعل</button></div>
+      </form>
+
+      <form class="auth-form" id="auth-form-recover" hidden>
+        <p class="auth-hint">أدخل اسم المستخدم ورمز الاسترداد الذي حفظته عند التسجيل. بدون هذا الرمز لا يمكن استعادة الحساب.</p>
+        <label class="field"><span>اسم المستخدم</span><input type="text" id="recover-username" autocomplete="username" required></label>
+        <label class="field"><span>رمز الاسترداد</span><input type="text" id="recover-code" required></label>
+        <label class="field"><span>كلمة المرور الجديدة</span><input type="password" id="recover-password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+        <button type="submit" class="btn btn-primary auth-submit">إعادة تعيين كلمة المرور</button>
+        <div class="auth-links"><button type="button" class="link-button" id="back-to-login">العودة لتسجيل الدخول</button></div>
+      </form>
+
+      <p class="auth-error" id="auth-error" role="alert" hidden></p>
+      <p class="auth-note">لا نطلب بريداً إلكترونياً أو رقماً هاتفياً أو أي بيانات شخصية أخرى.</p>
+    </div>
+  </div>
+
+  <div class="modal" id="recovery-modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="recovery-title">
+      <h2 id="recovery-title">احفظ رمز الاسترداد الآن</h2>
+      <p class="recovery-warning">يُعرض هذا الرمز مرة واحدة فقط. بدونها لا يمكن استعادة حسابك. احفظه في مكان آمن.</p>
+      <code class="recovery-code" id="recovery-code"></code>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="copy-recovery">نسخ الرمز</button>
+        <button type="button" class="btn btn-primary" id="recovery-done">حفظت الرمز</button>
+      </div>
+    </div>
+  </div>
+
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="./" aria-label="ALAN.ai — الصفحة الرئيسية">
         <img class="brand-mark" src="favicon.svg" alt="" width="38" height="38">
         <span class="brand-name">ALAN<span class="brand-dot">.</span>ai</span>
       </a>
-      <nav class="main-nav" aria-label="القائمة الرئيسية">
-        <a href="#chat">المحادثة</a>
-        <a href="#features">المميزات</a>
-        <a href="#how">كيف يعمل</a>
-        <a href="#contact">تواصل معنا</a>
-      </nav>
+      <div class="header-actions">
+        <button type="button" class="icon-button" id="conversations-toggle" aria-label="محادثاتي" aria-controls="sidebar" aria-expanded="false" title="محادثاتي">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"></path></svg>
+        </button>
+        <nav class="main-nav" aria-label="القائمة الرئيسية">
+          <a href="#chat">المحادثة</a>
+          <a href="#features">المميزات</a>
+          <a href="#how">كيف يعمل</a>
+          <a href="#contact">تواصل معنا</a>
+        </nav>
+      </div>
     </div>
   </header>
 
@@ -125,6 +187,23 @@
             </button>
           </div>
         </div>
+
+        <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
+        <aside class="sidebar" id="sidebar" aria-label="محادثاتي" hidden>
+          <div class="sidebar-head">
+            <h3>محادثاتي</h3>
+            <button type="button" class="icon-button" id="sidebar-close" aria-label="إغلاق المحادثات" title="إغلاق">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+            </button>
+          </div>
+          <button type="button" class="btn btn-primary sidebar-new" id="sidebar-new-chat">محادثة جديدة</button>
+          <div class="conversation-list" id="conversation-list"></div>
+          <div class="sidebar-foot">
+            <span class="sidebar-user" id="account-username"></span>
+            <button type="button" class="link-button" id="logout-button">تسجيل الخروج</button>
+            <button type="button" class="link-button danger" id="delete-account-button">حذف حسابي وبياناتي</button>
+          </div>
+        </aside>
 
         <div class="settings-backdrop" id="settings-backdrop" hidden></div>
         <aside class="settings-panel" id="settings-panel" aria-label="إعدادات المحادثة" hidden>
@@ -229,6 +308,7 @@
     <div class="container footer-inner">
       <span class="footer-brand">ALAN<span class="brand-dot">.</span>ai</span>
       <span>منصة الذكاء الاصطناعي العربية المتكاملة © <span id="year">2026</span></span>
+      <span class="footer-legal"><a href="/privacy">الخصوصية</a> · <a href="/terms">الشروط</a></span>
     </div>
   </footer>
 

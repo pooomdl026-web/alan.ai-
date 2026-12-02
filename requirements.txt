@@ -2,3 +2,6 @@ fastapi>=0.115
 uvicorn[standard]>=0.34
 google-genai>=1.10
 openai>=1.0
+ddgs>=9.0
+argon2-cffi>=23.1
+psycopg[binary]>=3.1

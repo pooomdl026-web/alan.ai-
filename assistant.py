@@ -40,6 +40,14 @@ class QuotaExhaustedError(ChatProviderError):
 DDGS = None
 
 try:
+    from ddgs import DDGS
+except ImportError:
+    try:
+        from duckduckgo_search import DDGS
+    except ImportError:
+        DDGS = None
+
+try:
     from google.genai import Client as GenaiClient, types as genai_types
 except ImportError:
     GenaiClient = None
@@ -141,6 +149,9 @@ OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_DEFAULT_MODEL = "openai/gpt-4o-mini"
 GEMINI_DEFAULT_MODEL = "gemini-3.8-flash"
 GEMINI_GROUNDING = _env(("GEMINI_GROUNDING",), "1") != "0"
+SEARCH_USER_AGENT = "ALAN-ai/1.0 (server search)"
+DDG_TIMEOUT = float(_env(("ALAN_DDG_TIMEOUT",), "8"))
+NEWS_TIMEOUT = float(_env(("ALAN_NEWS_TIMEOUT",), "8"))
 IP_LOCATION_URL = _env(
     ("ALAN_IP_LOCATION_URL", "MDL_IP_LOCATION_URL"),
     "http://ip-api.com/json/",
@@ -965,7 +976,11 @@ _FRESH_PATTERN = re.compile(
     "نتائج|مباراة|نتيجة|طقس|الجو|حرارة|مواقيت|أوقات الصلاة|وقت الصلاة|صلاة|أذان|اذان|"
     "أحدث|أخر|آخر|جديد|تحديث|التاريخ|تاريخ اليوم|ما التاريخ|أي يوم|"
     "بطولة|ترتيب|المركز|من هو رئيس|من هي رئيسة|من هو الحالي|من هي الحالية|"
+    "من هو|من هي|من هم|مَن هو|مَن هي|"
+    "الرئيس|رئيس الوزراء|الحاكم|الملك|الوزير|الزعيم|القائد|المسؤول|"
     r"الرئيس\s+الحالي|رئيس\s+الوزراء|الحاكم\s+الحالي|"
+    r"\bwho\s+(?:is|was|are)\b|\bpresidents?\b|\bprime\s+minister\b|"
+    r"\bministers?\b|\bleaders?\b|\bruler\b|\bking\b|\bqueen\b|\bchancellor\b|"
     r"who\s+is\s+(?:the\s+)?current|"
     r"who\s+is\s+(?:the\s+)?(?:president|prime\s+minister|leader|ruler|king)|"
     r"current\s+(?:president|prime\s+minister|leader|ruler|king|owner|ceo)|"
@@ -985,6 +1000,16 @@ _PRAYER_PATTERN = re.compile(
     "مواقيت|أوقات الصلاة|وقت الصلاة|صلاة|أذان|اذان|" r"\bprayer\b", re.IGNORECASE
 )
 _NEWS_PATTERN = re.compile("أخبار|اخبار|" r"\bnews\b", re.IGNORECASE)
+GREETING_PATTERN = re.compile(
+    r"^(?:مرحبا|مرحباً|أهلا|أهلاً|السلام عليكم|وعليكم السلام|صباح الخير|"
+    r"مساء الخير|شكرا|شكراً|هاي|hi|hello|hey|salam|thanks|thank you)[!.؟?\s]*$",
+    re.IGNORECASE,
+)
+
+
+def is_greeting(query):
+    text = " ".join(str(query or "").split())
+    return bool(text) and bool(GREETING_PATTERN.fullmatch(text))
 
 
 def needs_live_search(query):
@@ -1016,6 +1041,18 @@ locatize_txt = localize_search_query
 localize_txt = localize_search_query
 
 
+def _make_ddgs():
+    if DDGS is None:
+        return None
+    timeout = int(DDG_TIMEOUT)
+    try:
+        return DDGS(
+            timeout=timeout, headers={"User-Agent": SEARCH_USER_AGENT}
+        )
+    except TypeError:
+        return DDGS(timeout=timeout)
+
+
 def _clean_text(value):
     text = re.sub(r"<[^>]+>", " ", value or "")
     return " ".join(html.unescape(text).split())
@@ -1032,12 +1069,14 @@ def _search_news_rss(query, max_results, country_code):
     try:
         request = urllib.request.Request(
             f"https://news.google.com/rss/search?{params}",
-            headers={"User-Agent": "Mozilla/5.0 (compatible; ALAN-ai/1.0)"},
+            headers={"User-Agent": SEARCH_USER_AGENT},
         )
-        with urllib.request.urlopen(request, timeout=6) as response:
+        with urllib.request.urlopen(request, timeout=NEWS_TIMEOUT) as response:
             root = ET.fromstring(response.read())
     except Exception as error:
-        return [], f"News search unavailable: {type(error).__name__}: {error}"
+        message = f"News search unavailable ({type(error).__name__})"
+        logger.warning("News RSS search failed: %s", message)
+        return [], message
     results = []
     for item in root.findall("./channel/item"):
         title = _clean_text(item.findtext("title"))
@@ -1050,31 +1089,39 @@ def _search_news_rss(query, max_results, country_code):
                 "url": (item.findtext("link") or "").strip(),
                 "body": body,
                 "date": _clean_text(item.findtext("pubDate")),
+                "source": "news rss",
             }
         )
         if len(results) >= max_results:
             break
+    logger.info("News RSS search: results=%d", len(results))
     return results, None
 
 
-def search_web(query, max_results=5, location=None):
+def search_web(query, max_results=5, location=None, errors_out=None):
     text = localize_search_query(query, location)
     if not text:
-        return [], "Empty search query"
+        message = "Empty search query"
+        logger.warning("Web search skipped: %s", message)
+        if errors_out is not None:
+            errors_out.append(message)
+        return [], message
     results = []
     errors = []
     if DDGS is None:
-        errors.append(
-            "duckduckgo-search is not installed - "
-            "run 'python -m pip install duckduckgo-search'"
-        )
+        message = "ddgs is not installed - run 'python -m pip install ddgs'"
+        errors.append(message)
+        logger.warning("Web search: %s", message)
     else:
         try:
-            with DDGS() as ddgs:
+            with _make_ddgs() as ddgs:
                 try:
                     news_items = list(ddgs.news(text, max_results=max_results))
-                except Exception:
+                except Exception as error:
                     news_items = []
+                    message = f"DuckDuckGo news failed ({type(error).__name__})"
+                    errors.append(message)
+                    logger.warning("Web search: %s", message)
                 for item in news_items:
                     results.append(
                         {
@@ -1082,26 +1129,37 @@ def search_web(query, max_results=5, location=None):
                             "url": item.get("url") or "",
                             "body": item.get("body") or "",
                             "date": item.get("date") or "",
+                            "source": "duckduckgo",
                         }
                     )
                     if len(results) >= max_results:
                         break
                 if len(results) < max_results:
-                    for item in ddgs.text(
-                        text, max_results=max_results - len(results)
-                    ):
+                    try:
+                        text_items = list(
+                            ddgs.text(text, max_results=max_results - len(results))
+                        )
+                    except Exception as error:
+                        text_items = []
+                        message = f"DuckDuckGo text failed ({type(error).__name__})"
+                        errors.append(message)
+                        logger.warning("Web search: %s", message)
+                    for item in text_items:
                         results.append(
                             {
                                 "title": item.get("title") or "",
                                 "url": item.get("href") or "",
                                 "body": item.get("body") or "",
                                 "date": "",
+                                "source": "duckduckgo",
                             }
                         )
                         if len(results) >= max_results:
                             break
         except Exception as error:
-            errors.append(f"DuckDuckGo search failed: {type(error).__name__}: {error}")
+            message = f"DuckDuckGo search failed ({type(error).__name__})"
+            errors.append(message)
+            logger.warning("Web search: %s", message)
     rss_needed = max(0, max_results - len(results))
     if needs_live_search(text):
         rss_needed = max(rss_needed, min(2, max_results))
@@ -1112,8 +1170,13 @@ def search_web(query, max_results=5, location=None):
             errors.append(rss_error)
         else:
             results = rss_results + results
+    if errors_out is not None:
+        errors_out.extend(errors)
     if not results:
-        return [], "; ".join(errors) or "No results from web search"
+        message = "; ".join(errors) or "No results from web search"
+        logger.warning("Web search returned no results: %s", message)
+        return [], message
+    logger.info("Web search: results=%d errors=%d", len(results), len(errors))
     return results[:max_results], None
 
 
@@ -1484,19 +1547,22 @@ def with_language_guard(messages, search_context="", location=None):
     conversation = [
         message for message in messages if message.get("role") != "system"
     ]
-    parts = [
-        *editable_prompts,
-        LANGUAGE_GUARD,
-        INTERNET_RULE,
-        FRESHNESS_RULE,
-        FORMAT_RULE,
-        current_datetime_context(location),
-    ]
+    parts = []
+    if search_context:
+        parts.append(search_context)
+    parts.append(current_datetime_context(location))
+    parts.extend(
+        [
+            *editable_prompts,
+            LANGUAGE_GUARD,
+            INTERNET_RULE,
+            FRESHNESS_RULE,
+            FORMAT_RULE,
+        ]
+    )
     location_text = location_context(location)
     if location_text:
         parts.append(location_text)
-    if search_context:
-        parts.append(search_context)
     system_content = "\n\n".join(parts)
     return [{"role": "system", "content": system_content}] + conversation
 

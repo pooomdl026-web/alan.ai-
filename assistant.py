@@ -242,8 +242,22 @@ FORMAT_RULE = (
     "واحداً بين المجموعات، وتجنّب تقطيع الكلمات أو كسر الأسطر داخل الكلمة."
 )
 FRESHNESS_RULE = (
-    "لأي معلومة قد تتغير، ثق بنتائج البحث الحي أكثر من ذاكرتك. "
-    "إذا تعارضت النتائج أو كانت ناقصة أو لم تتوفر، قل إنك غير متأكد بدلاً من التخمين."
+    "تاريخ اليوم المذكور في السياق هو المرجع الأساسي، ولا تخلط أبداً بين الأخبار "
+    "أو المناصب أو الأسعار القديمة والوضع الحالي. في السياسة والأخبار وأسعار الذهب "
+    "والأسواق والعمل، اعتمد فقط على أحدث نتائج البحث المباشر الموثوقة؛ وإن لم يظهر "
+    "مصدر حديث واضح فصرّح أن المعلومة غير مؤكدة حالياً ولا تخمّن. فرّق بدقة بين ما "
+    "كان سابقاً وما هو قائم اليوم دون خلط، وكن مباشراً واضحاً ودقيقاً في الأرقام "
+    "والتواريخ والمصادر. لأي معلومة قد تتغير، ثق بنتائج البحث الحي أكثر من ذاكرتك؛ "
+    "وإذا تعارضت النتائج أو كانت ناقصة أو لم تتوفر، قل إنك غير متأكد بدلاً من التخمين."
+)
+SOURCES_RULE = (
+    "لا تعرض أبداً قسم مصادر أو روابط أو أسماء مواقع أسفل الرد من تلقاء نفسك. "
+    "اذكر المصادر والروابط فقط إذا طلب المستخدم ذلك صراحةً في رسالته الحالية، "
+    "وبصيغة موجزة دون إطالة."
+)
+SPEED_RULE = (
+    "كن سريعاً ومباشراً وواضحاً ومهنياً؛ ابدأ بالإجابة دون مقدمات طويلة أو حشو، "
+    "واجعل الرد أقصر ما يمكن مع الحفاظ على الدقة في التواريخ والمعلومات الحديثة."
 )
 
 _PRESET_PROMPTS = {
@@ -1007,14 +1021,50 @@ GREETING_PATTERN = re.compile(
 )
 
 
+_CURRENT_INFO_PATTERN = re.compile(
+    "أخبار|اخبار|الوضع الحالي|المنصب|منصب|"
+    "الرئيس|رئيس|رئيس الوزراء|الحاكم|حاكم|وزير|الزعيم|زعيم|الملك|ملك|"
+    "سعر|أسعار|اسعار|ذهب|عملة|عملات|دولار|يورو|بورصة|السوق|أسواق|"
+    "عمل|وظيفة|وظائف|توظيف|شغل|أحداث|حدث|انتخابات|مباراة|نتائج|"
+    r"\bnews\b|\bcurrent\b|\bprice\b|\bprices\b|\bgold\b|\bmarket\b|"
+    r"\bjob\b|\bjobs\b|\bemployment\b|\bevents?\b|\bpresident\b|"
+    r"\bprime\s+minister\b|\btoday\b|\bnow\b|\blatest\b",
+    re.IGNORECASE,
+)
+
+
 def is_greeting(query):
     text = " ".join(str(query or "").split())
     return bool(text) and bool(GREETING_PATTERN.fullmatch(text))
 
 
+def needs_current_info(query):
+    text = " ".join(str(query or "").split())
+    return bool(text) and bool(_CURRENT_INFO_PATTERN.search(text))
+
+
 def needs_live_search(query):
     text = (query or "").strip()
     return bool(text) and bool(_FRESH_PATTERN.search(text))
+
+
+_WANTS_SOURCES_PATTERN = re.compile(
+    "المصادر|مصادر|اعطني\\s+المصدر|أعطني\\s+المصدر|رابط|روابط|"
+    r"أرسل\s+الرابط|شارك\s+الرابط|\bsources?\b|\blinks?\b",
+    re.IGNORECASE,
+)
+
+
+def wants_sources(query):
+    text = " ".join(str(query or "").split())
+    return bool(text) and bool(_WANTS_SOURCES_PATTERN.search(text))
+
+
+def requires_web_search(query):
+    text = " ".join(str(query or "").split())
+    if not text or is_greeting(text):
+        return False
+    return bool(_CURRENT_INFO_PATTERN.search(text))
 
 
 def localize_search_query(query, location):
@@ -1557,6 +1607,8 @@ def with_language_guard(messages, search_context="", location=None):
             LANGUAGE_GUARD,
             INTERNET_RULE,
             FRESHNESS_RULE,
+            SOURCES_RULE,
+            SPEED_RULE,
             FORMAT_RULE,
         ]
     )

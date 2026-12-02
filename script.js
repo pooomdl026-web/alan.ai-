@@ -245,6 +245,19 @@ function renderMarkdown(source) {
   return html.join("").replace(/\u0000(\d+)\u0000/g, (_, index) => codeBlocks[Number(index)] || "");
 }
 
+function wantsSources(text) {
+  return /المصادر|مصادر|رابط|روابط|أعطني\s+المصدر|اعطني\s+المصدر|\bsources?\b|\blinks?\b/i.test(
+    String(text || "")
+  );
+}
+
+function stripAutoSources(content, userText) {
+  if (wantsSources(userText)) return String(content || "");
+  return String(content || "")
+    .replace(/\n+\*\*المصادر:\*\*[\s\S]*$/u, "")
+    .trimEnd();
+}
+
 function createEmptyState() {
   const empty = document.createElement("div");
   empty.className = "chat-empty";
@@ -329,7 +342,7 @@ function renderMessages() {
     elements.messages.appendChild(createEmptyState());
     return;
   }
-  state.messages.forEach((message) => {
+  state.messages.forEach((message, index) => {
     const wrapper = document.createElement("article");
     wrapper.className = `message message-${message.role === "user" ? "user" : "assistant"}`;
     const label = document.createElement("span");
@@ -337,8 +350,15 @@ function renderMessages() {
     label.textContent = message.role === "assistant" ? "ALAN.ai" : "أنت";
     const body = document.createElement("div");
     body.className = "message-body";
-    if (message.role === "assistant") body.innerHTML = renderMarkdown(message.content);
-    else body.textContent = message.content;
+    let visibleContent = message.content;
+    if (message.role === "assistant") {
+      const previous = state.messages[index - 1];
+      const userText = previous && previous.role === "user" ? previous.content : "";
+      visibleContent = stripAutoSources(message.content, userText);
+      body.innerHTML = renderMarkdown(visibleContent);
+    } else {
+      body.textContent = visibleContent;
+    }
     wrapper.append(label, body);
     if (message.image && message.image.data_url) {
       const image = document.createElement("img");
@@ -354,7 +374,7 @@ function renderMessages() {
     if (message.role === "assistant") {
       const actions = document.createElement("div");
       actions.className = "message-actions";
-      actions.appendChild(createCopyButton(message.content));
+      actions.appendChild(createCopyButton(visibleContent));
       wrapper.appendChild(actions);
     }
     elements.messages.appendChild(wrapper);
@@ -754,7 +774,10 @@ async function sendMessage(event, overrideText = "") {
       state.conversationId = result.conversation_id;
       loadConversations();
     }
-    const reply = { role: "assistant", content: result.reply };
+    const reply = {
+      role: "assistant",
+      content: stripAutoSources(result.reply, text),
+    };
     if (result.image && result.image.data_url) reply.image = result.image;
     state.messages.push(reply);
     speakReply(result.reply);

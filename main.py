@@ -28,6 +28,7 @@ PORT = int(os.environ.get("PORT") or os.environ.get("ALAN_PORT", "8000"))
 MAX_BODY_BYTES = 65536
 MAX_MESSAGE_CHARS = 4000
 SEARCH_CACHE_TTL = 120
+SEARCH_RESULT_LIMIT = 3
 
 _allowed_origins = [
     origin.strip()
@@ -399,25 +400,30 @@ def _collect_web_results(query, location):
     results = []
     errors = []
     web_results, web_error = assistant.search_web(
-        query, max_results=5, location=location, errors_out=errors
+        query,
+        max_results=SEARCH_RESULT_LIMIT,
+        location=location,
+        errors_out=errors,
     )
     if web_error and web_error not in errors:
         errors.append(web_error)
     results.extend(web_results)
     country_code = str((location or {}).get("country_code") or "")
-    rss_results, rss_error = assistant._search_news_rss(query, 5, country_code)
+    rss_results, rss_error = assistant._search_news_rss(
+        query, SEARCH_RESULT_LIMIT, country_code
+    )
     if rss_error:
         errors.append(rss_error)
     else:
         results = list(rss_results) + results
-    deduped = _dedupe_results(results)[:5]
+    deduped = _dedupe_results(results)[:SEARCH_RESULT_LIMIT]
     if errors:
         logger.warning("web search errors: %s", "; ".join(errors))
     return deduped, errors
 
 
 def _search_for_question(message, location):
-    if assistant.is_greeting(message):
+    if not assistant.requires_web_search(message):
         return False, "", [], [], "", False
     query = assistant.localize_search_query(message, location)
     country_code = str((location or {}).get("country_code") or "")
@@ -505,6 +511,7 @@ def debug_search(request: Request, q: str = ""):
     return {
         "query": message,
         "search_triggered": needs_search,
+        "current_info": assistant.requires_web_search(message),
         "method": primary,
         "methods": methods,
         "result_count": len(results),
@@ -602,6 +609,7 @@ def chat(payload: ChatRequest, request: Request):
             reply = assistant.send_message(
                 messages,
                 model=payload.model or cloud["model"],
+                temperature=assistant.DEFAULT_TEMPERATURE,
                 search_context=search_context,
                 location=location,
                 grounding_required=needs_search,
@@ -621,14 +629,21 @@ def chat(payload: ChatRequest, request: Request):
                 {"title": item.get("title") or "", "url": item.get("url") or ""}
                 for item in web_results
             ]
-        )[:5]
+        )[:SEARCH_RESULT_LIMIT]
         search_info["results"] = used_sources
         if needs_search and not used_sources:
             logger.warning("fresh question answered without verified sources")
             reply = NO_RESULTS_REPLY
             if not search_info["error"]:
                 search_info["error"] = "No search results available"
-        reply_with_sources = reply + _sources_block(used_sources)
+        reply_with_sources = reply
+        if assistant.wants_sources(message):
+            if used_sources:
+                reply_with_sources = reply + _sources_block(used_sources)
+            else:
+                reply_with_sources = (
+                    reply + "\n\nلا توجد مصادر متاحة حالياً لهذا السؤال."
+                )
 
         image = None
         if assistant.wants_image(message):
